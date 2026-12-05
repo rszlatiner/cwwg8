@@ -3,6 +3,7 @@
   const cfg = window.CW_CONFIG, MODS = window.MODULES.slice().sort((a, b) => (a.bonus ? 1 : 0) - (b.bonus ? 1 : 0) || a.week - b.week);
   const modId = m => m.bonus ? m.week : m.week; // week key (bonus use 'B1'/'B2' in week)
   const byId = id => MODS.find(m => String(m.week) === String(id));
+  const UNIT_TITLES = { 1: 'Finding Your Voice', 2: 'Character, Dialogue & Empathy', 3: 'Character Development: Secrets, Cast & Backstory', 4: 'World Building', 5: 'Story Craft: Plot, Foreshadowing & Twists', 6: 'Big Ideas: Dystopia & Persuasive Writing', Bonus: 'Bonus' };
   const R = window.Rubric, S = window.Scoring, St = window.Store;
   let me = null, st = { progress: {}, reviews: {}, free: [], drafts: {}, settings: { currentWeek: 1 } }, guards = [], timer = null;
   document.getElementById('cname').textContent = cfg.courseName;
@@ -56,7 +57,7 @@
       <div style="text-align:center"><div class="score">${stn.avg ?? '–'}</div><div class="muted small">average score</div></div></div>
       ${stn.strengths.length ? '<p class="small"><b>Strong at:</b> ' + stn.strengths.map(s => esc(s.label)).join('; ') + '</p>' : ''}
       ${stn.focus.length ? '<p class="small"><b>Keep practising:</b> ' + stn.focus.map(s => esc(s.label)).join('; ') + '</p>' : ''}</div>
-    ${Object.entries(units).map(([u, ms]) => `<h2>${u}${ms[0].unitTitle ? ': ' + esc(ms[0].unitTitle) : ''}</h2><div class="grid">${ms.map(m => {
+    ${Object.entries(units).map(([u, ms]) => `<h2>${u === 'Bonus' ? 'Bonus' : u + ': ' + esc(UNIT_TITLES[ms[0].unit] || '')}</h2><div class="grid">${ms.map(m => {
       const d = st.progress[m.week], locked = !m.bonus && m.week > st.settings.currentWeek, e = d?.final ? S.effective(m, d, st.reviews[m.week]) : null;
       return `<div class="mod ${locked ? 'locked' : ''}" data-m="${m.week}"><div class="wk">${m.bonus ? 'Bonus' : 'Week ' + m.week}</div><div class="t">${esc(m.title)}</div>
         <div style="margin-top:6px">${locked ? '<span class="pill">Locked until week ' + m.week + '</span>' : e ? '<span class="pill ok">Score ' + e.total + (e.tutor ? ' • tutor' : '') + '</span>' : d ? '<span class="pill warn">In progress</span>' : '<span class="pill">Not started</span>'}</div></div>`;
