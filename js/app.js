@@ -23,11 +23,11 @@
 
   function setNav() {
     nav.innerHTML = me ? `<span class="muted small">${esc(me.display)}${me.role === 'tutor' ? ' (tutor)' : ''}</span> ` +
-      (me.role === 'student' ? '<button class="ghost sm" data-go="home">Course</button><button class="ghost sm" data-go="progress">My progress</button><button class="ghost sm" data-go="free">Free write</button><button class="ghost sm" data-go="portfolio">Portfolio</button>' : '<button class="ghost sm" data-go="tutor">Students</button>') +
+      (me.role === 'student' ? '<button class="ghost sm" data-go="home">Course</button><button class="ghost sm" data-go="progress">My progress</button><button class="ghost sm" data-go="free">Free write</button><button class="ghost sm" data-go="portfolio">Portfolio</button>' : '<button class="ghost sm" data-go="tutor">Students</button><button class="ghost sm" data-go="week">Week view</button>') +
       '<button class="ghost sm" data-go="out">Sign out</button>' : '';
     nav.querySelectorAll('[data-go]').forEach(b => b.onclick = async () => { const g = b.dataset.go; if (g === 'out') { await St.signOut(); me = null; setNav(); login(); } else go(g); });
   }
-  function go(g, a) { ({ home, progress: progressView, free: freeWrite, portfolio, tutor: tutorHome, mod: moduleView, student: studentView })[g](a); }
+  function go(g, a) { ({ home, progress: progressView, free: freeWrite, portfolio, tutor: tutorHome, week: weekView, mod: moduleView, student: studentView })[g](a); }
 
   async function load() {
     st.settings = await St.settings();
@@ -210,6 +210,33 @@
     $('#tf').onchange = () => { st.tClass = $('#tf').value; tutorHome(); };
     $('#ta').onchange = () => { st.tArch = $('#ta').checked; tutorHome(); };
     app.querySelectorAll('[data-s]').forEach(b => b.onclick = () => studentView(rows.find(r => r.s.uid === b.dataset.s).s));
+  }
+
+  // ---------- WEEK VIEW (tutor): one week, every student ----------
+  async function weekView() {
+    html('<p class="muted">Loading the class…</p>');
+    let classes = st.tClasses; if (!classes) { try { classes = st.tClasses = await St.classes(); } catch (e) { classes = []; } }
+    const filt = st.wClass || st.tClass || 'all'; const cw = classes.find(c => c.id === filt)?.currentWeek || Math.max(1, ...classes.map(c => c.currentWeek || 1));
+    const wk = String(st.wWeek || cw); const m = byId(wk);
+    const list = (await St.listStudents()).filter(x => !x.archived && (filt === 'all' || x.classId === filt)).sort((a, b) => String(a.display).localeCompare(String(b.display)));
+    const data = await Promise.all(list.map(async x => { const [p, r] = await Promise.all([St.progress(x.uid), St.reviews(x.uid)]); return { s: x, d: p[wk], rv: r[wk] }; }));
+    const subs = data.filter(x => x.d?.final), prog = data.filter(x => x.d && !x.d.final), none = data.filter(x => !x.d);
+    const toRev = subs.filter(x => !x.rv).length;
+    html(`<h1>Week view</h1>
+    <div class="card row"><div><label>Week</label><select id="wwk" style="width:auto">${MODS.map(x => `<option value="${x.week}" ${String(x.week) === wk ? 'selected' : ''}>${x.bonus ? 'Bonus ' + x.week : 'Week ' + x.week}: ${esc(x.title)}</option>`).join('')}</select></div>
+      <div><label>Class</label><select id="wcl" style="width:auto"><option value="all">All classes</option>${classes.map(c => `<option value="${esc(c.id)}" ${filt === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+      <div class="grow small" style="align-self:end"><b>${subs.length}</b> submitted • <b>${toRev}</b> to review • ${prog.length} in progress • ${none.length} not started</div></div>
+    ${m ? `<div class="card small"><b>The task:</b> ${esc(m.final.title)}<div class="muted">${md(m.final.prompt)}</div></div>` : ''}
+    ${toRev > 1 ? '<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="wonly" style="width:auto;margin:0"' + (st.wOnly ? ' checked' : '') + '> Show only pieces I haven\'t reviewed</label>' : ''}
+    ${subs.filter(x => !st.wOnly || !x.rv).map(({ s: x, d, rv }) => { const fi = d.final, e = S.effective(m, d, rv); return `<div class="card"><div class="row"><b class="grow">${esc(x.display)} <span class="muted small">${esc(classes.find(c => c.id === x.classId)?.name || '')}</span></b><span class="pill">Auto ${S.moduleTotal(m, d).total}</span><span class="pill ${intPill(fi.integrity?.level)}">${fi.integrity?.level || ''}</span>${rv ? '<span class="pill ok rvp">Reviewed ' + e.total + '</span>' : '<span class="pill warn rvp">Needs review</span>'}</div>
+      ${fi.integrity?.flags?.length ? '<div class="warn-box small">' + fi.integrity.flags.map(esc).join('<br>') + '</div>' : ''}
+      <div class="piece">${esc(fi.text)}</div><p class="small muted">${fi.words} words • typed ${fi.tel?.typedChars || 0} chars • paste attempts ${fi.tel?.pasteBlocked || 0} • left page ${fi.tel?.focusLosses || 0}× • active ${Math.round((fi.tel?.activeMs || 0) / 60000)} min</p>
+      <div class="row"><div style="width:110px"><label>Score</label><input type="number" min="0" max="100" class="rs" data-u="${x.uid}" value="${rv?.score ?? e.total}"></div><div class="grow"><label>Comment to student</label><input class="rc" data-u="${x.uid}" value="${esc(rv?.comment || '')}"></div><div style="align-self:end"><button class="sm rb" data-u="${x.uid}">Save review</button></div></div></div>`; }).join('') || '<p class="muted">No finished pieces for this week yet.</p>'}
+    ${prog.length || none.length ? `<div class="card small">${prog.length ? '<b>In progress:</b> ' + prog.map(x => esc(x.s.display)).join(', ') + '<br>' : ''}${none.length ? '<b>Not started:</b> ' + none.map(x => esc(x.s.display)).join(', ') : ''}</div>` : ''}`);
+    $('#wwk').onchange = () => { st.wWeek = $('#wwk').value; weekView(); };
+    $('#wcl').onchange = () => { st.wClass = $('#wcl').value; weekView(); };
+    if ($('#wonly')) $('#wonly').onchange = () => { st.wOnly = $('#wonly').checked; weekView(); };
+    app.querySelectorAll('.rb').forEach(b => b.onclick = async () => { const u = b.dataset.u, sc = +app.querySelector(`.rs[data-u="${u}"]`).value, c = app.querySelector(`.rc[data-u="${u}"]`).value; if (isNaN(sc) || sc < 0 || sc > 100) return toast('Score must be 0 to 100'); try { await St.saveReview(u, wk, { score: sc, comment: c }); toast('Review saved'); b.textContent = 'Saved ✓'; const card = b.closest('.card'); const pill = card.querySelector('.rvp'); if (pill) { pill.className = 'pill ok rvp'; pill.textContent = 'Reviewed ' + sc; } } catch (e) { toast('Could not save: ' + e.message); } });
   }
 
   // two-click confirm, so nothing is lost by a slip
