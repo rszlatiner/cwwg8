@@ -41,3 +41,13 @@ The link, and the class code. They create a username/password, or press **Google
 - Scores are rubric-based craft checks (sensory detail, sentence variety, strong verbs, etc.), not judgement of quality. You can override any score and add a comment.
 - Scores are computed in the student's browser, so a technically skilled student could alter their own stored score; your reviewed score is what counts.
 - Later upgrade: AI feedback through a small server (Cloudflare Worker) holding an API key.
+
+## Classes, profiles and unlocking (added December 2026)
+
+- **Publish the new rules first.** Copy all of `firestore.rules` into Firebase → Firestore Database → Rules → Publish. Without them, adding classes and editing students will fail with "permission denied".
+- **Then sign in once as the tutor.** Your old class code (in `settings/class`) is copied automatically into a first class called "Class 1". Existing students stay in that class.
+- **Add classes on the tutor dashboard.** Give each one a name and a code. The code becomes the class's ID (stored as `classes/CODE`), so it can't be changed later. Students type the code when they create an account.
+- **Unlocking:** weeks up to the class's "Class is at week" are open to everyone in that class. On top of that, each student's next week opens as soon as they finish the one before. Bonus lessons are always open.
+- **Editing a student** (Students → Open → Edit profile): change the shown name, move them to another class, reset one week so they can redo it, or archive and restore them.
+- **What the site can't do:** change a username or password. To give a student a fresh login, delete them in Firebase → Authentication → Users and let them sign up again. Their old work stays under the old account.
+- **Archiving is enforced by the site, not the database.** An archived student can't open the course through the site.

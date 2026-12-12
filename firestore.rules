@@ -7,19 +7,33 @@ service cloud.firestore {
 
     match /admins/{uid} { allow read: if owner(uid); allow write: if false; }  // add tutors by hand in the console
 
+    // Classes: the document id IS the class code (e.g. classes/G8SAT = { name, code, currentWeek }).
+    // A student can look up one class if they know its code; only the tutor can list or change classes.
+    match /classes/{id} {
+      allow get: if signedIn();
+      allow list, write: if isAdmin();
+    }
+
+    // Old single-class settings (still read as a fallback, and copied into /classes the first time the tutor signs in)
     match /settings/public { allow read: if signedIn(); allow write: if isAdmin(); }
-    match /settings/class  { allow read, write: if isAdmin(); }                // holds { code: "YOURCODE" }
+    match /settings/class  { allow read, write: if isAdmin(); }
 
     match /students/{uid} {
       allow read: if owner(uid) || isAdmin();
-      // a student profile can only be created with the right class code
+      // a student profile can only be created with a real class code
       allow create: if owner(uid)
-        && request.resource.data.classCode == get(/databases/$(db)/documents/settings/class).data.code;
-      allow update: if owner(uid) && request.resource.data.classCode == resource.data.classCode;
+        && request.resource.data.keys().hasOnly(['username', 'display', 'classCode', 'classId', 'createdAt'])
+        && request.resource.data.classId == request.resource.data.classCode
+        && (exists(/databases/$(db)/documents/classes/$(request.resource.data.classId))
+            || request.resource.data.classCode == get(/databases/$(db)/documents/settings/class).data.code);
+      // students may only change their display name; the tutor can change name, class and archived
+      allow update: if (owner(uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['display']))
+                    || isAdmin();
+      allow delete: if isAdmin();
 
-      match /progress/{id} { allow read, write: if owner(uid); allow read: if isAdmin(); }
-      match /drafts/{id}   { allow read, write: if owner(uid); allow read: if isAdmin(); }
-      match /free/{id}     { allow read, create: if owner(uid); allow read: if isAdmin(); }
+      match /progress/{id} { allow read, write: if owner(uid) || isAdmin(); }
+      match /drafts/{id}   { allow read, write: if owner(uid) || isAdmin(); }
+      match /free/{id}     { allow read, create: if owner(uid); allow read, delete: if isAdmin(); }
       match /reviews/{id}  { allow read: if owner(uid) || isAdmin(); allow write: if isAdmin(); }
     }
   }

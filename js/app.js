@@ -18,15 +18,16 @@
   function badgeWall(bs) { return '<div class="badges">' + bs.map(b => `<div class="badge ${b.earned ? 'on t' + b.tier : ''}" title="${esc(b.desc)}"><div class="bi">${b.earned ? b.icon : '🔒'}</div><div class="bn">${esc(b.name)}</div><div class="bd">${esc(b.desc)}</div></div>`).join('') + '</div>'; }
   function rankLadder(lv, xp) { return '<div class="ranks">' + lv.all.map(r => `<div class="rank ${xp >= r.at ? 'on' : ''} ${r.name === lv.name ? 'cur' : ''}"><div class="ri">${r.icon}</div><div class="rn">${esc(r.name)}</div><div class="rp">${r.at}+</div></div>`).join('') + '</div>'; }
   const pillFor = s => s === 'Ahead' || s === 'On track' ? 'ok' : s === 'Behind' ? 'bad' : '';
+  const isOpen = (m, prog, cw) => !!(m.bonus || m.week <= (cw || 1) || prog[m.week - 1]?.final);
   const intPill = l => l === 'Clear' ? 'ok' : l === 'Review' ? 'bad' : l === 'Check' ? 'warn' : '';
 
   function setNav() {
     nav.innerHTML = me ? `<span class="muted small">${esc(me.display)}${me.role === 'tutor' ? ' (tutor)' : ''}</span> ` +
-      (me.role === 'student' ? '<button class="ghost sm" data-go="home">Course</button><button class="ghost sm" data-go="free">Free write</button><button class="ghost sm" data-go="portfolio">Portfolio</button>' : '<button class="ghost sm" data-go="tutor">Students</button>') +
+      (me.role === 'student' ? '<button class="ghost sm" data-go="home">Course</button><button class="ghost sm" data-go="progress">My progress</button><button class="ghost sm" data-go="free">Free write</button><button class="ghost sm" data-go="portfolio">Portfolio</button>' : '<button class="ghost sm" data-go="tutor">Students</button>') +
       '<button class="ghost sm" data-go="out">Sign out</button>' : '';
     nav.querySelectorAll('[data-go]').forEach(b => b.onclick = async () => { const g = b.dataset.go; if (g === 'out') { await St.signOut(); me = null; setNav(); login(); } else go(g); });
   }
-  function go(g, a) { ({ home, free: freeWrite, portfolio, tutor: tutorHome, mod: moduleView, student: studentView })[g](a); }
+  function go(g, a) { ({ home, progress: progressView, free: freeWrite, portfolio, tutor: tutorHome, mod: moduleView, student: studentView })[g](a); }
 
   async function load() {
     st.settings = await St.settings();
@@ -44,7 +45,7 @@
       <div class="row" style="margin-top:14px"><button id="in">Sign in</button><button class="ghost" id="mk">Create account</button></div>
       ${cfg.enableGoogle ? '<div class="row" style="margin-top:10px"><button class="ghost" id="g">Sign in with Google</button></div>' : ''}</div>`);
     let reg = false; const say = m => { const e = $('#msg'); e.style.display = 'block'; e.textContent = m; };
-    const done = async u => { me = u; setNav(); await load(); me.role === 'tutor' ? tutorHome() : home(); };
+    const done = async u => { if (u.role === 'student' && u.archived) { await St.signOut(); me = null; return say('This account has been archived. Please ask your tutor.'); } me = u; setNav(); await load(); me.role === 'tutor' ? tutorHome() : home(); };
     $('#in').onclick = async () => { if (reg) { reg = false; $('#reg').style.display = 'none'; $('#codeBox').style.display = cfg.enableGoogle && St.live ? '' : 'none'; $('#mk').textContent = 'Create account'; return; } try { await done(await St.signIn($('#u').value, $('#p').value)); } catch (e) { say(e.message); } };
     $('#mk').onclick = async () => { if (!reg) { reg = true; $('#reg').style.display = ''; $('#codeBox').style.display = ''; $('#mk').textContent = 'Create my account'; $('#in').textContent = 'Back'; return; } try { await done(await St.signUp($('#u').value, $('#p').value, $('#d').value, $('#c').value || '')); } catch (e) { say(e.message); } };
     if ($('#g')) $('#g').onclick = async () => { try { await done(await St.google($('#c').value)); } catch (e) { say(e.message); } };
@@ -55,7 +56,7 @@
     const stn = S.standing(MODS, st.progress, st.reviews, st.free, st.settings.currentWeek, cfg.totalWeeks);
     const lv = stn.level, nextPct = lv.next ? Math.min(100, Math.round(100 * (stn.xp - lv.at) / (lv.next.at - lv.at))) : 100; const bs = S.badges(MODS, st.progress, st.reviews, st.free);
     let units = {}; MODS.forEach(m => (units[m.bonus ? 'Bonus' : 'Unit ' + m.unit] ||= []).push(m));
-    html(`<h1>Hello, ${esc(me.display)}</h1>
+    html(`<h1>Hello, ${esc(me.display)}</h1>${st.settings.className ? '<p class="muted small" style="margin-top:-8px">' + esc(st.settings.className) + ' • <a href="#" id="gp">See my progress →</a></p>' : '<p class="small" style="margin-top:-8px"><a href="#" id="gp">See my progress →</a></p>'}
     <div class="card"><div class="row"><div class="grow"><div class="muted small">Course standing</div><div class="row"><span class="pill ${pillFor(stn.status)}">${stn.status}</span><span>${stn.done} of ${stn.total} weeks written • class is at week ${st.settings.currentWeek}</span></div>
       <div style="margin-top:8px"><b>${lv.icon} ${esc(lv.name)}</b> <span class="muted small">• ${stn.xp} points${lv.next ? ' • next rank: ' + lv.next.icon + ' ' + esc(lv.next.name) + ' at ' + lv.next.at + ' points (' + (lv.next.at - stn.xp) + ' to go)' : ' • top rank!'}</span></div><div class="bar"><i style="width:${nextPct}%"></i></div></div>
       <div style="text-align:center"><div class="score">${stn.avg ?? '–'}</div><div class="muted small">average score</div></div></div>
@@ -63,12 +64,13 @@
       ${stn.focus.length ? '<p class="small"><b>Keep practising:</b> ' + stn.focus.map(s => esc(s.label)).join('; ') + '</p>' : ''}</div>
     <div class="card"><h3 style="margin-top:0">Ranks</h3>${rankLadder(lv, stn.xp)}<h3>Badges <span class="muted small">${bs.filter(b => b.earned).length} of ${bs.length} earned</span></h3>${badgeWall(bs)}</div>
     ${Object.entries(units).map(([u, ms]) => `<h2>${u === 'Bonus' ? 'Bonus' : u + ': ' + esc(UNIT_TITLES[ms[0].unit] || '')}</h2><div class="grid">${ms.map(m => {
-      const d = st.progress[m.week], locked = !m.bonus && m.week > st.settings.currentWeek, e = d?.final ? S.effective(m, d, st.reviews[m.week]) : null;
+      const d = st.progress[m.week], locked = !isOpen(m, st.progress, st.settings.currentWeek), e = d?.final ? S.effective(m, d, st.reviews[m.week]) : null;
       return `<div class="mod ${locked ? 'locked' : ''}" data-m="${m.week}"><div class="wk">${m.bonus ? 'Bonus' : 'Week ' + m.week}</div><div class="t">${esc(m.title)}</div>
-        <div style="margin-top:6px">${locked ? '<span class="pill">Locked until week ' + m.week + '</span>' : e ? '<span class="pill ok">Score ' + e.total + (e.tutor ? ' • tutor' : '') + '</span>' : d ? '<span class="pill warn">In progress</span>' : '<span class="pill">Not started</span>'}</div></div>`;
+        <div style="margin-top:6px">${locked ? '<span class="pill">🔒 Finish week ' + (m.week - 1) + ' to unlock</span>' : e ? '<span class="pill ok">Score ' + e.total + (e.tutor ? ' • tutor' : '') + '</span>' : d ? '<span class="pill warn">In progress</span>' : '<span class="pill">Not started</span>'}</div></div>`;
     }).join('')}</div>`).join('')}`);
+    $('#gp').onclick = e => { e.preventDefault(); progressView(); };
     app.querySelectorAll('.mod:not(.locked)').forEach(el => el.onclick = () => moduleView(el.dataset.m));
-    app.querySelectorAll('.mod.locked').forEach(el => el.onclick = () => toast('Your tutor will open this week soon.'));
+    app.querySelectorAll('.mod.locked').forEach(el => el.onclick = () => toast('Finish week ' + (el.dataset.m - 1) + ' first and this week opens straight away.'));
   }
 
   // ---------- MODULE ----------
@@ -148,6 +150,35 @@
     $('#fg').onclick = async () => { const text = ta.value, n = R.wc(text); if (n < 40) return toast('Write at least 40 words first.'); const bB = earnedIds(); g.tel.text = text; const sc = R.scoreFree(text); const integ = R.integrity(g.tel, text.length, null); const tel = Object.assign({}, g.tel); delete tel.text; const e = { at: Date.now(), title: $('#ft').value, text, words: n, score: sc.score, rubric: sc, integrity: integ, tel }; await St.saveFree(me.uid, e); st.free.unshift(e); const nb = S.badges(MODS, st.progress, st.reviews, st.free).filter(b => b.earned && !bB.includes(b.id)); toast('Saved. Score ' + sc.score + (nb.length ? ' — New badge: ' + nb.map(b => b.icon + ' ' + b.name).join(', ') : '')); freeWrite(); };
   }
 
+  // ---------- MY PROGRESS ----------
+  const BADGE_GROUPS = [['Writing milestones', ['first', 'streak3', 'streak8', 'revise', 'bonus']], ['Scores', ['score80', 'score90', 'hat', 'pick', 'own']], ['Vocabulary and quizzes', ['quiz', 'words', 'words2']], ['Craft skills', ['sense', 'show', 'verbs', 'talk', 'hook']], ['Free writing', ['free1', 'free5', 'long']], ['Unit badges', ['unit1', 'unit2', 'unit3', 'unit4', 'unit5', 'unit6']], ['The big one', ['all']]];
+  function badgeCard(b) { const p = !b.earned && b.prog ? Math.round(100 * b.prog[0] / b.prog[1]) : null; return `<div class="badge ${b.earned ? 'on t' + b.tier : ''}" title="${esc(b.desc)}"><div class="bi">${b.earned ? b.icon : '🔒'}</div><div class="bn">${esc(b.name)}</div><div class="bd">${esc(b.desc)}</div>${p !== null ? `<div class="bar thin"><i style="width:${p}%"></i></div><div class="bd">${b.prog[0]} of ${b.prog[1]}</div>` : ''}</div>`; }
+  function progressView() {
+    const stn = S.standing(MODS, st.progress, st.reviews, st.free, st.settings.currentWeek, cfg.totalWeeks);
+    const lv = stn.level, pct = lv.next ? Math.min(100, Math.round(100 * (stn.xp - lv.at) / (lv.next.at - lv.at))) : 100;
+    const bs = S.badges(MODS, st.progress, st.reviews, st.free), bmap = Object.fromEntries(bs.map(b => [b.id, b])), earned = bs.filter(b => b.earned).length;
+    const core = MODS.filter(m => !m.bonus), fin = core.filter(m => st.progress[m.week]?.final).map(m => ({ m, e: S.effective(m, st.progress[m.week], st.reviews[m.week]) }));
+    let best = 0, run = 0; core.forEach(m => { if (st.progress[m.week]?.final) { run++; best = Math.max(best, run); } else run = 0; });
+    let cur = 0; for (let w = fin.length ? fin[fin.length - 1].m.week : 0; w >= 1 && st.progress[w]?.final; w--) cur++;
+    const nextUp = core.find(m => !st.progress[m.week]?.final && isOpen(m, st.progress, st.settings.currentWeek));
+    const almost = bs.filter(b => !b.earned && b.prog && b.prog[0] > 0).sort((a, b) => b.prog[0] / b.prog[1] - a.prog[0] / a.prog[1]).slice(0, 3);
+    const fbk = Object.entries(st.reviews).filter(([, r]) => r && r.comment).sort((a, b) => (b[1].at || 0) - (a[1].at || 0))[0];
+    const tile = (v, l) => `<div class="tile"><div class="tv">${v}</div><div class="tl">${l}</div></div>`;
+    html(`<h1>My progress</h1>
+    <div class="card hero"><div class="row"><div class="hi">${lv.icon}</div><div class="grow"><div class="muted small">Your rank</div><div class="hn">${esc(lv.name)}</div>
+      <div class="bar"><i style="width:${pct}%"></i></div><div class="small muted" style="margin-top:4px">${stn.xp} points${lv.next ? ' • ' + (lv.next.at - stn.xp) + ' more to reach ' + lv.next.icon + ' ' + esc(lv.next.name) : ' • top rank reached!'}</div></div></div>
+      <div style="margin-top:12px">${rankLadder(lv, stn.xp)}</div></div>
+    <div class="tiles">${tile(stn.done + '<span class="small muted"> / ' + stn.total + '</span>', 'weeks finished')}${tile(stn.avg ?? '–', 'average score')}${tile(cur + (cur === 1 ? ' week' : ' weeks'), 'current streak' + (best > cur ? ' (best ' + best + ')' : ''))}${tile(st.free.length, 'free-write pieces')}${tile('<span class="pill ' + pillFor(stn.status) + '">' + stn.status + '</span>', 'compared with the class plan')}</div>
+    ${nextUp ? `<div class="card row"><div class="grow"><div class="muted small">Up next</div><b>Week ${nextUp.week}: ${esc(nextUp.title)}</b></div><button id="nx" data-m="${nextUp.week}">Start</button></div>` : ''}
+    <div class="card"><h3 style="margin-top:0">My scores, week by week</h3>${fin.length ? `<div class="chart">${fin.map(({ m, e }) => `<div class="col" title="Week ${m.week}: ${e.total}${e.tutor ? ' (tutor score)' : ''}"><div class="cv">${e.total}</div><div class="cb ${e.tutor ? 'tu' : ''}" style="height:${Math.max(4, e.total)}%"></div><div class="cl">${m.week}</div></div>`).join('')}</div><p class="small muted">Dark bars are scores your tutor has checked.</p>` : '<p class="muted">Finish your first week to see your scores here.</p>'}</div>
+    <div class="card"><h3 style="margin-top:0">My writing skills</h3>${stn.skills.length ? stn.skills.map(k => `<div class="skill"><div class="row"><span class="grow">${esc(k.label)}</span><b>${k.pct}%</b></div><div class="bar"><i class="${k.pct >= 80 ? 'ok' : k.pct < 60 ? 'lo' : ''}" style="width:${k.pct}%"></i></div></div>`).join('') + (stn.focus.length ? '<p class="small"><b>Keep practising:</b> ' + stn.focus.map(x => esc(x.label)).join('; ') + '</p>' : '') : '<p class="muted">Your skills appear after your first finished piece.</p>'}</div>
+    ${fbk ? `<div class="card"><h3 style="margin-top:0">Latest note from your tutor</h3><p class="small muted">${(() => { const m = byId(fbk[0]); return m ? (m.bonus ? 'Bonus' : 'Week ' + m.week) + ': ' + esc(m.title) : ''; })()} • score ${fbk[1].score}</p><div class="piece">${esc(fbk[1].comment)}</div></div>` : ''}
+    <div class="card"><h3 style="margin-top:0">Achievements <span class="muted small">${earned} of ${bs.length} earned</span></h3>
+      ${almost.length ? '<p class="small"><b>Almost there:</b> ' + almost.map(b => b.icon + ' ' + esc(b.name) + ' (' + b.prog[0] + '/' + b.prog[1] + ')').join(' • ') + '</p>' : ''}
+      ${BADGE_GROUPS.map(([g, ids]) => `<h4>${g}</h4><div class="badges">${ids.filter(i => bmap[i]).map(i => badgeCard(bmap[i])).join('')}</div>`).join('')}</div>`);
+    if ($('#nx')) $('#nx').onclick = () => moduleView($('#nx').dataset.m);
+  }
+
   // ---------- PORTFOLIO ----------
   function portfolio() {
     const done = MODS.filter(m => st.progress[m.week]?.final);
@@ -158,36 +189,60 @@
 
   // ---------- TUTOR ----------
   async function tutorHome() {
-    html('<p class="muted">Loading students…</p>'); st.settings = await St.settings(); const list = await St.listStudents(); const rows = [];
-    for (const s of list) { const [p, r, f] = await Promise.all([St.progress(s.uid), St.reviews(s.uid), St.free(s.uid)]); const stn = S.standing(MODS, p, r, f, st.settings.currentWeek, cfg.totalWeeks); const pend = MODS.filter(m => p[m.week]?.final && !r[m.week]).length; rows.push({ s, stn, pend }); }
+    html('<p class="muted">Loading students…</p>');
+    let classes = []; try { classes = await St.classes(); } catch (e) { toast('Could not load classes: ' + e.message); }
+    st.tClasses = classes; const cmap = Object.fromEntries(classes.map(c => [c.id, c])); const wkOf = s => cmap[s.classId]?.currentWeek || 1;
+    const list = await St.listStudents(); const rows = [];
+    for (const s of list) { const [p, r, f] = await Promise.all([St.progress(s.uid), St.reviews(s.uid), St.free(s.uid)]); const stn = S.standing(MODS, p, r, f, wkOf(s), cfg.totalWeeks); const pend = MODS.filter(m => p[m.week]?.final && !r[m.week]).length; rows.push({ s, stn, pend, nb: S.badges(MODS, p, r, f).filter(b => b.earned).length }); }
+    const filt = st.tClass || 'all', arch = !!st.tArch;
+    const shown = rows.filter(x => (filt === 'all' || x.s.classId === filt) && (arch || !x.s.archived));
+    const wkOpts = cur => Array.from({ length: cfg.totalWeeks }, (_, i) => `<option value="${i + 1}" ${i + 1 === cur ? 'selected' : ''}>${i + 1}</option>`).join('');
     html(`<h1>Tutor dashboard</h1>
-    <div class="card"><div class="row"><div><label>Class is at week</label><select id="cw">${Array.from({ length: cfg.totalWeeks }, (_, i) => `<option ${i + 1 === st.settings.currentWeek ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></div>
-      <div class="grow"><label>Class code ${St.live ? '(students need this to join)' : ''}</label><input id="cc" value="${esc(st.settings.code || '')}" placeholder="e.g. WRITE2026"></div><div style="align-self:end"><button id="sset">Save</button></div></div>
-      <p class="small muted">Weeks up to the current week are open to students. Bonus modules are always open.</p></div>
-    <div class="card"><table><tr><th>Student</th><th>Status</th><th>Weeks</th><th>Avg</th><th>Points</th><th>To review</th><th>Flags</th><th></th></tr>
-    ${rows.length ? rows.map(({ s, stn, pend }) => `<tr><td>${esc(s.display)}<div class="small muted">${esc(s.username || '')}</div></td><td><span class="pill ${pillFor(stn.status)}">${stn.status}</span></td><td>${stn.done}/${stn.expected}</td><td>${stn.avg ?? '–'}</td><td>${stn.xp}</td><td>${pend || ''}</td><td>${stn.flagged ? '<span class="pill bad">' + stn.flagged + '</span>' : ''}</td><td><button class="sm" data-s="${s.uid}">Open</button></td></tr>`).join('') : '<tr><td colspan="8" class="muted">No students yet. Share the site link and class code.</td></tr>'}</table></div>`);
-    $('#sset').onclick = async () => { try { await St.setSettings({ currentWeek: +$('#cw').value, code: $('#cc').value.trim() }); toast('Saved'); } catch (e) { toast('Could not save: ' + e.message); } };
+    <div class="card"><h3 style="margin-top:0">Classes</h3><table><tr><th>Class name</th><th>Class code</th><th>Class is at week</th><th>Students</th><th></th></tr>
+    ${classes.map(c => `<tr><td><input class="cn" data-c="${esc(c.id)}" value="${esc(c.name)}"></td><td><b>${esc(c.code)}</b></td><td><select class="cwk" data-c="${esc(c.id)}">${wkOpts(c.currentWeek)}</select></td><td>${rows.filter(x => x.s.classId === c.id && !x.s.archived).length}</td><td><button class="sm csv" data-c="${esc(c.id)}">Save</button></td></tr>`).join('')}
+    <tr><td><input id="ncn" placeholder="New class, e.g. Grade 8 Saturday"></td><td><input id="ncc" placeholder="Code, e.g. G8SAT"></td><td colspan="2" class="small muted">Students type the code when they make an account.</td><td><button class="sm" id="nca">Add class</button></td></tr></table>
+    <p class="small muted">Weeks up to the class week are open for everyone. Each student's next week also opens as soon as they finish the one before. Bonus lessons are always open. A class code can't be changed after it is made: add a new class instead.</p></div>
+    <div class="card"><div class="row"><h3 class="grow" style="margin:0">Students</h3><select id="tf" style="width:auto;margin:0"><option value="all">All classes</option>${classes.map(c => `<option value="${esc(c.id)}" ${filt === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select><label class="small" style="margin:0;display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" id="ta" style="width:auto;margin:0" ${arch ? 'checked' : ''}> Show archived</label></div>
+    <table><tr><th>Student</th><th>Class</th><th>Status</th><th>Weeks</th><th>Avg</th><th>Points</th><th>To review</th><th>Flags</th><th></th></tr>
+    ${shown.length ? shown.map(({ s, stn, pend, nb }) => `<tr ${s.archived ? 'class="arch"' : ''}><td>${esc(s.display)}${s.archived ? ' <span class="pill">archived</span>' : ''}<div class="small muted">${esc(s.username || '')}</div></td><td class="small">${esc(cmap[s.classId]?.name || '—')}</td><td><span class="pill ${pillFor(stn.status)}">${stn.status}</span></td><td>${stn.done}/${stn.expected}</td><td>${stn.avg ?? '–'}</td><td>${stn.level.icon} ${stn.xp}<div class="small muted">${nb} badges</div></td><td>${pend || ''}</td><td>${stn.flagged ? '<span class="pill bad">' + stn.flagged + '</span>' : ''}</td><td><button class="sm" data-s="${s.uid}">Open</button></td></tr>`).join('') : '<tr><td colspan="9" class="muted">No students here yet. Share the site link and the class code.</td></tr>'}</table></div>`);
+    app.querySelectorAll('.csv').forEach(b => b.onclick = async () => { const id = b.dataset.c; try { await St.saveClass(id, { name: app.querySelector(`.cn[data-c="${id}"]`).value, currentWeek: +app.querySelector(`.cwk[data-c="${id}"]`).value }); toast('Class saved'); tutorHome(); } catch (e) { toast('Could not save: ' + e.message); } });
+    $('#nca').onclick = async () => { try { const id = await St.createClass($('#ncn').value, $('#ncc').value); toast('Class added. Code: ' + id); tutorHome(); } catch (e) { toast(e.message); } };
+    $('#tf').onchange = () => { st.tClass = $('#tf').value; tutorHome(); };
+    $('#ta').onchange = () => { st.tArch = $('#ta').checked; tutorHome(); };
     app.querySelectorAll('[data-s]').forEach(b => b.onclick = () => studentView(rows.find(r => r.s.uid === b.dataset.s).s));
   }
 
+  // two-click confirm, so nothing is lost by a slip
+  function confirmBtn(btn, label, action) { btn.onclick = async () => { if (btn.dataset.armed) { btn.disabled = true; await action(); return; } btn.dataset.armed = 1; const old = btn.textContent; btn.textContent = label; setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = old; } }, 4000); }; }
+
   async function studentView(s) {
-    html('<p class="muted">Loading…</p>'); const [p, r, f] = await Promise.all([St.progress(s.uid), St.reviews(s.uid), St.free(s.uid)]); const stn = S.standing(MODS, p, r, f, st.settings.currentWeek, cfg.totalWeeks);
-    const subs = MODS.filter(m => p[m.week]?.final);
-    html(`<button class="ghost sm" id="bk">← Students</button><h1>${esc(s.display)}</h1>
+    html('<p class="muted">Loading…</p>'); const classes = st.tClasses || []; const cw = classes.find(c => c.id === s.classId)?.currentWeek || 1;
+    const [p, r, f] = await Promise.all([St.progress(s.uid), St.reviews(s.uid), St.free(s.uid)]); const stn = S.standing(MODS, p, r, f, cw, cfg.totalWeeks);
+    const subs = MODS.filter(m => p[m.week]?.final), started = MODS.filter(m => p[m.week]);
+    html(`<button class="ghost sm" id="bk">← Students</button><h1>${esc(s.display)}${s.archived ? ' <span class="pill">archived</span>' : ''}</h1>
     <div class="card"><span class="pill ${pillFor(stn.status)}">${stn.status}</span> ${stn.done}/${stn.expected} weeks • avg ${stn.avg ?? '–'} • ${stn.xp} points (${stn.level.icon} ${esc(stn.level.name)}) • ${S.badges(MODS, p, r, f).filter(b => b.earned).length} badges
       ${stn.strengths.length ? '<p class="small"><b>Strong:</b> ' + stn.strengths.map(x => esc(x.label) + ' ' + x.pct + '%').join('; ') + '</p>' : ''}${stn.focus.length ? '<p class="small"><b>Needs work:</b> ' + stn.focus.map(x => esc(x.label) + ' ' + x.pct + '%').join('; ') + '</p>' : ''}</div>
+    <div class="card"><h3 style="margin-top:0">Edit profile</h3>
+      <div class="row"><div class="grow"><label>Name shown</label><input id="pd" value="${esc(s.display)}"></div><div class="grow"><label>Class</label><select id="pc">${classes.map(c => `<option value="${esc(c.id)}" ${c.id === s.classId ? 'selected' : ''}>${esc(c.name)} (${esc(c.code)})</option>`).join('')}</select></div><div style="align-self:end"><button id="psv">Save profile</button></div></div>
+      <p class="small muted">Username: <b>${esc(s.username || '')}</b> (usernames can't be changed). Passwords can't be changed from this site.</p>
+      <div class="row"><div class="grow"><label>Reset one week so the student can redo it (clears their work and your review for that week)</label><select id="rw">${started.length ? started.map(m => `<option value="${m.week}">${m.bonus ? 'Bonus ' + m.week : 'Week ' + m.week}: ${esc(m.title)}${p[m.week]?.final ? '' : ' (in progress)'}</option>`).join('') : '<option value="">No work yet</option>'}</select></div><div style="align-self:end"><button class="ghost" id="rwb" ${started.length ? '' : 'disabled'}>Reset week</button></div></div>
+      <div class="row" style="margin-top:12px"><button class="ghost" id="arc">${s.archived ? 'Restore student' : 'Archive student'}</button><span class="small muted grow">Archived students are hidden from your list and can't open the course. Their work is kept.</span></div></div>
     ${subs.length ? subs.map(m => { const d = p[m.week], fi = d.final, rv = r[m.week], e = S.effective(m, d, rv); return `<div class="card"><div class="row"><b class="grow">${m.bonus ? 'Bonus' : 'Week ' + m.week}: ${esc(m.title)}</b><span class="pill">Auto ${S.moduleTotal(m, d).total}</span><span class="pill ${intPill(fi.integrity?.level)}">${fi.integrity?.level || ''}</span>${rv ? '<span class="pill ok">Reviewed ' + e.total + '</span>' : '<span class="pill warn">Needs review</span>'}</div>
       ${fi.integrity?.flags?.length ? '<div class="warn-box small">' + fi.integrity.flags.map(esc).join('<br>') + '</div>' : ''}
       <details><summary class="small">Read piece (${fi.words} words)</summary><div class="piece">${esc(fi.text)}</div><p class="small muted">Typed ${fi.tel?.typedChars || 0} chars • paste attempts ${fi.tel?.pasteBlocked || 0} • left page ${fi.tel?.focusLosses || 0}× • active ${Math.round((fi.tel?.activeMs || 0) / 60000)} min</p></details>
       <div class="row"><div style="width:110px"><label>Score</label><input type="number" min="0" max="100" class="rs" data-m="${m.week}" value="${rv?.score ?? e.total}"></div><div class="grow"><label>Comment to student</label><input class="rc" data-m="${m.week}" value="${esc(rv?.comment || '')}"></div><div style="align-self:end"><button class="sm rb" data-m="${m.week}">Save review</button></div></div></div>`; }).join('') : '<p class="muted">No submitted pieces yet.</p>'}
     ${f.length ? '<h2>Free writing</h2>' + f.map(x => `<div class="card"><b>${esc(x.title || 'Untitled')}</b> <span class="pill">${x.score}</span> <span class="pill ${intPill(x.integrity?.level)}">${x.integrity?.level || ''}</span><details><summary class="small">Read</summary><div class="piece">${esc(x.text)}</div></details></div>`).join('') : ''}`);
     $('#bk').onclick = tutorHome;
+    $('#psv').onclick = async () => { const patch = { display: $('#pd').value }; if ($('#pc').value) patch.classId = $('#pc').value; try { await St.updateStudent(s.uid, patch); Object.assign(s, patch, { display: $('#pd').value.trim() || s.display }); toast('Profile saved'); studentView(s); } catch (e) { toast('Could not save: ' + e.message); } };
+    if (started.length) confirmBtn($('#rwb'), 'Click again to reset', async () => { const w = $('#rw').value; try { await St.resetWeek(s.uid, w); toast('Week reset'); } catch (e) { toast('Could not reset: ' + e.message); } studentView(s); });
+    confirmBtn($('#arc'), s.archived ? 'Click again to restore' : 'Click again to archive', async () => { try { await St.updateStudent(s.uid, { archived: !s.archived }); s.archived = !s.archived; toast(s.archived ? 'Student archived' : 'Student restored'); } catch (e) { toast('Could not save: ' + e.message); } studentView(s); });
     app.querySelectorAll('.rb').forEach(b => b.onclick = async () => { const id = b.dataset.m, sc = +app.querySelector(`.rs[data-m="${id}"]`).value, c = app.querySelector(`.rc[data-m="${id}"]`).value; if (isNaN(sc) || sc < 0 || sc > 100) return toast('Score must be 0 to 100'); await St.saveReview(s.uid, id, { score: sc, comment: c }); toast('Review saved'); studentView(s); });
   }
 
   // ---------- BOOT ----------
   (async () => {
     try { me = await St.init(); } catch (e) { return html('<div class="card"><h2>Could not start</h2><p>' + esc(e.message) + '</p></div>'); }
+    if (me && me.role === 'student' && me.archived) { await St.signOut(); me = null; setNav(); return login('This account has been archived. Please ask your tutor.'); }
     setNav(); if (!me) return login(); await load(); me.role === 'tutor' ? tutorHome() : home();
   })();
 })();
