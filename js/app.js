@@ -13,6 +13,10 @@
   const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 3200); };
   const cleanup = () => { guards.forEach(g => g.destroy()); guards = []; clearInterval(timer); };
   const html = h => { cleanup(); app.innerHTML = h; window.scrollTo(0, 0); };
+  const earnedIds = () => S.badges(MODS, st.progress, st.reviews, st.free).filter(b => b.earned).map(b => b.id);
+  const xpNow = () => S.standing(MODS, st.progress, st.reviews, st.free, st.settings.currentWeek, cfg.totalWeeks).xp;
+  function badgeWall(bs) { return '<div class="badges">' + bs.map(b => `<div class="badge ${b.earned ? 'on t' + b.tier : ''}" title="${esc(b.desc)}"><div class="bi">${b.earned ? b.icon : '🔒'}</div><div class="bn">${esc(b.name)}</div><div class="bd">${esc(b.desc)}</div></div>`).join('') + '</div>'; }
+  function rankLadder(lv, xp) { return '<div class="ranks">' + lv.all.map(r => `<div class="rank ${xp >= r.at ? 'on' : ''} ${r.name === lv.name ? 'cur' : ''}"><div class="ri">${r.icon}</div><div class="rn">${esc(r.name)}</div><div class="rp">${r.at}+</div></div>`).join('') + '</div>'; }
   const pillFor = s => s === 'Ahead' || s === 'On track' ? 'ok' : s === 'Behind' ? 'bad' : '';
   const intPill = l => l === 'Clear' ? 'ok' : l === 'Review' ? 'bad' : l === 'Check' ? 'warn' : '';
 
@@ -49,14 +53,15 @@
   // ---------- HOME ----------
   function home() {
     const stn = S.standing(MODS, st.progress, st.reviews, st.free, st.settings.currentWeek, cfg.totalWeeks);
-    const lv = stn.level, nextPct = lv.next ? Math.min(100, Math.round(100 * stn.xp / lv.next.at)) : 100;
+    const lv = stn.level, nextPct = lv.next ? Math.min(100, Math.round(100 * (stn.xp - lv.at) / (lv.next.at - lv.at))) : 100; const bs = S.badges(MODS, st.progress, st.reviews, st.free);
     let units = {}; MODS.forEach(m => (units[m.bonus ? 'Bonus' : 'Unit ' + m.unit] ||= []).push(m));
     html(`<h1>Hello, ${esc(me.display)}</h1>
     <div class="card"><div class="row"><div class="grow"><div class="muted small">Course standing</div><div class="row"><span class="pill ${pillFor(stn.status)}">${stn.status}</span><span>${stn.done} of ${stn.total} weeks written • class is at week ${st.settings.currentWeek}</span></div>
-      <div class="muted small" style="margin-top:8px">${esc(lv.name)} • ${stn.xp} points${lv.next ? ' — next: ' + esc(lv.next.name) + ' at ' + lv.next.at : ''}</div><div class="bar"><i style="width:${nextPct}%"></i></div></div>
+      <div style="margin-top:8px"><b>${lv.icon} ${esc(lv.name)}</b> <span class="muted small">• ${stn.xp} points${lv.next ? ' • next rank: ' + lv.next.icon + ' ' + esc(lv.next.name) + ' at ' + lv.next.at + ' points (' + (lv.next.at - stn.xp) + ' to go)' : ' • top rank!'}</span></div><div class="bar"><i style="width:${nextPct}%"></i></div></div>
       <div style="text-align:center"><div class="score">${stn.avg ?? '–'}</div><div class="muted small">average score</div></div></div>
       ${stn.strengths.length ? '<p class="small"><b>Strong at:</b> ' + stn.strengths.map(s => esc(s.label)).join('; ') + '</p>' : ''}
       ${stn.focus.length ? '<p class="small"><b>Keep practising:</b> ' + stn.focus.map(s => esc(s.label)).join('; ') + '</p>' : ''}</div>
+    <div class="card"><h3 style="margin-top:0">Ranks</h3>${rankLadder(lv, stn.xp)}<h3>Badges <span class="muted small">${bs.filter(b => b.earned).length} of ${bs.length} earned</span></h3>${badgeWall(bs)}</div>
     ${Object.entries(units).map(([u, ms]) => `<h2>${u === 'Bonus' ? 'Bonus' : u + ': ' + esc(UNIT_TITLES[ms[0].unit] || '')}</h2><div class="grid">${ms.map(m => {
       const d = st.progress[m.week], locked = !m.bonus && m.week > st.settings.currentWeek, e = d?.final ? S.effective(m, d, st.reviews[m.week]) : null;
       return `<div class="mod ${locked ? 'locked' : ''}" data-m="${m.week}"><div class="wk">${m.bonus ? 'Bonus' : 'Week ' + m.week}</div><div class="t">${esc(m.title)}</div>
@@ -107,18 +112,21 @@
     const auto = setInterval(() => { if (document.body.contains(ta) && ta.value) draft().catch(() => {}); else clearInterval(auto); }, 20000);
     $('#fs').onclick = async () => {
       const text = ta.value, n = R.wc(text); if (n < Math.max(30, f.min * 0.6)) return toast(`Write a little more first (at least ${Math.round(f.min * 0.6)} words).`);
+      const bBefore = earnedIds(), xpBefore = xpNow(), lvBefore = S.level(xpBefore).name;
       g.tel.text = text; const plan = d.steps || {}; const rub = R.scorePiece(text, m, plan);
       const prior = Object.values(st.progress).filter(p => p.final?.fp).map(p => p.final.fp).pop();
       const integ = R.integrity(Object.assign({}, g.tel, { activeMs: Math.max(g.tel.activeMs, 0) }), text.length, prior);
       const delTel = Object.assign({}, g.tel); delete delTel.text;
       await save({ final: { text, words: n, score: rub.score, rubric: rub, integrity: integ, tel: delTel, fp: R.fingerprint(text), at: Date.now(), attempts: (d.final?.attempts || 0) + 1 } });
-      clearInterval(auto); toast('Submitted!'); moduleView(m.week, 5);
+      clearInterval(auto); const nb = S.badges(MODS, st.progress, st.reviews, st.free).filter(b => b.earned && !bBefore.includes(b.id)); const lvAfter = S.level(xpNow()); st.celebrate = { badges: nb, rank: lvAfter.name !== lvBefore ? lvAfter : null }; toast('Submitted!'); moduleView(m.week, 5);
     };
   }
 
   function results(m, d) {
     const rev = st.reviews[m.week], e = S.effective(m, d, rev), f = d.final, r = f.rubric;
-    return `<div class="card"><div class="row"><div><div class="score">${e.total}</div><div class="muted small">${e.tutor ? 'tutor score' : 'module score'}</div></div>
+    const cel = st.celebrate; st.celebrate = null;
+    const celeb = cel && (cel.badges.length || cel.rank) ? `<div class="celebrate">${cel.rank ? `<div class="cr">${cel.rank.icon} New rank: <b>${esc(cel.rank.name)}</b>!</div>` : ''}${cel.badges.map(b => `<div class="cb">${b.icon} New badge: <b>${esc(b.name)}</b> <span class="small muted">${esc(b.desc)}</span></div>`).join('')}</div>` : '';
+    return `${celeb}<div class="card"><div class="row"><div><div class="score">${e.total}</div><div class="muted small">${e.tutor ? 'tutor score' : 'module score'}</div></div>
       <div class="grow small">Writing ${e.parts.final} • Quiz ${e.parts.quiz}% • Words ${e.parts.vocab}% • Warm-ups ${e.parts.steps}%<br>Your piece: ${f.words} words</div></div>
       ${rev?.comment ? `<div class="strong"><b>Your tutor says:</b><br>${md(rev.comment)}</div>` : '<p class="small muted">Your tutor will read this soon and may add a comment.</p>'}
       ${r.stars?.length ? '<h3>What worked</h3><ul>' + r.stars.map(s => `<li>${esc(s)}</li>`).join('') + '</ul>' : ''}
@@ -137,7 +145,7 @@
       <div class="card"><label>Title</label><input id="ft"><label>Your writing</label><textarea id="fb" class="big"></textarea><div class="wc"><span id="fw">0</span> words</div><div id="gw" class="warn-box" style="display:none"></div><div id="fr"></div><button id="fg">Save and score</button></div>
       <h2>Earlier pieces</h2>${st.free.length ? st.free.map(x => `<div class="card"><b>${esc(x.title || 'Untitled')}</b> <span class="pill">Score ${x.score}</span> <span class="muted small">${new Date(x.at).toLocaleDateString()}</span>${x.comment ? `<div class="strong small"><b>Tutor:</b> ${md(x.comment)}</div>` : ''}<details><summary class="small">Read</summary><div class="piece">${esc(x.text)}</div></details></div>`).join('') : '<p class="muted">Nothing yet.</p>'}`);
     const ta = $('#fb'), g = Guard.attach(ta, null, m => { const w = $('#gw'); w.style.display = 'block'; w.textContent = m; }); guards.push(g); ta.oninput = () => $('#fw').textContent = R.wc(ta.value);
-    $('#fg').onclick = async () => { const text = ta.value, n = R.wc(text); if (n < 40) return toast('Write at least 40 words first.'); g.tel.text = text; const sc = R.scoreFree(text); const integ = R.integrity(g.tel, text.length, null); const tel = Object.assign({}, g.tel); delete tel.text; const e = { at: Date.now(), title: $('#ft').value, text, words: n, score: sc.score, rubric: sc, integrity: integ, tel }; await St.saveFree(me.uid, e); st.free.unshift(e); toast('Saved. Score ' + sc.score); freeWrite(); };
+    $('#fg').onclick = async () => { const text = ta.value, n = R.wc(text); if (n < 40) return toast('Write at least 40 words first.'); const bB = earnedIds(); g.tel.text = text; const sc = R.scoreFree(text); const integ = R.integrity(g.tel, text.length, null); const tel = Object.assign({}, g.tel); delete tel.text; const e = { at: Date.now(), title: $('#ft').value, text, words: n, score: sc.score, rubric: sc, integrity: integ, tel }; await St.saveFree(me.uid, e); st.free.unshift(e); const nb = S.badges(MODS, st.progress, st.reviews, st.free).filter(b => b.earned && !bB.includes(b.id)); toast('Saved. Score ' + sc.score + (nb.length ? ' — New badge: ' + nb.map(b => b.icon + ' ' + b.name).join(', ') : '')); freeWrite(); };
   }
 
   // ---------- PORTFOLIO ----------
@@ -166,7 +174,7 @@
     html('<p class="muted">Loading…</p>'); const [p, r, f] = await Promise.all([St.progress(s.uid), St.reviews(s.uid), St.free(s.uid)]); const stn = S.standing(MODS, p, r, f, st.settings.currentWeek, cfg.totalWeeks);
     const subs = MODS.filter(m => p[m.week]?.final);
     html(`<button class="ghost sm" id="bk">← Students</button><h1>${esc(s.display)}</h1>
-    <div class="card"><span class="pill ${pillFor(stn.status)}">${stn.status}</span> ${stn.done}/${stn.expected} weeks • avg ${stn.avg ?? '–'} • ${stn.xp} points (${esc(stn.level.name)})
+    <div class="card"><span class="pill ${pillFor(stn.status)}">${stn.status}</span> ${stn.done}/${stn.expected} weeks • avg ${stn.avg ?? '–'} • ${stn.xp} points (${stn.level.icon} ${esc(stn.level.name)}) • ${S.badges(MODS, p, r, f).filter(b => b.earned).length} badges
       ${stn.strengths.length ? '<p class="small"><b>Strong:</b> ' + stn.strengths.map(x => esc(x.label) + ' ' + x.pct + '%').join('; ') + '</p>' : ''}${stn.focus.length ? '<p class="small"><b>Needs work:</b> ' + stn.focus.map(x => esc(x.label) + ' ' + x.pct + '%').join('; ') + '</p>' : ''}</div>
     ${subs.length ? subs.map(m => { const d = p[m.week], fi = d.final, rv = r[m.week], e = S.effective(m, d, rv); return `<div class="card"><div class="row"><b class="grow">${m.bonus ? 'Bonus' : 'Week ' + m.week}: ${esc(m.title)}</b><span class="pill">Auto ${S.moduleTotal(m, d).total}</span><span class="pill ${intPill(fi.integrity?.level)}">${fi.integrity?.level || ''}</span>${rv ? '<span class="pill ok">Reviewed ' + e.total + '</span>' : '<span class="pill warn">Needs review</span>'}</div>
       ${fi.integrity?.flags?.length ? '<div class="warn-box small">' + fi.integrity.flags.map(esc).join('<br>') + '</div>' : ''}

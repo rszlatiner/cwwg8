@@ -27,9 +27,46 @@
   }
   function effective(mod, d, review) { const t = moduleTotal(mod, d); return review && typeof review.score === 'number' ? { ...t, total: review.score, tutor: true } : t; }
 
-  const LEVELS = [[0, 'Apprentice'], [400, 'Wordsmith'], [1000, 'Storyteller'], [1800, 'Author'], [2600, 'Master Writer']];
-  function level(xp) { let cur = LEVELS[0], next = null; for (let i = 0; i < LEVELS.length; i++) { if (xp >= LEVELS[i][0]) { cur = LEVELS[i]; next = LEVELS[i + 1] || null; } } return { name: cur[1], next: next ? { name: next[1], at: next[0] } : null }; }
+  const LEVELS = [[0, 'Apprentice', '🌱'], [300, 'Wordsmith', '✏️'], [800, 'Storyteller', '📖'], [1400, 'Plot Weaver', '🧵'], [2000, 'Author', '🖋️'], [2600, 'Master Writer', '👑']];
+  function level(xp) { let i = 0; LEVELS.forEach((l, k) => { if (xp >= l[0]) i = k; }); const cur = LEVELS[i], nx = LEVELS[i + 1] || null; return { name: cur[1], icon: cur[2], at: cur[0], next: nx ? { name: nx[1], icon: nx[2], at: nx[0] } : null, all: LEVELS.map(l => ({ at: l[0], name: l[1], icon: l[2] })) }; }
 
+  const UNIT_BADGES = { 1: ['Voice Finder', '🎙️'], 2: ['Character Crafter', '🎭'], 3: ['Secret Keeper', '🗝️'], 4: ['World Builder', '🌍'], 5: ['Plot Weaver', '🧵'], 6: ['Big Thinker', '💡'] };
+  // Achievements are worked out from saved data, so nothing extra needs storing.
+  function badges(mods, progress, reviews, free) {
+    reviews = reviews || {}; free = free || [];
+    const rows = mods.map(m => ({ m, d: progress[m.week] })).filter(x => x.d?.final).map(x => ({ ...x, e: effective(x.m, x.d, reviews[x.m.week]) }));
+    const core = rows.filter(r => !r.m.bonus); const scores = core.map(r => r.e.total);
+    const weeksDone = new Set(core.map(r => r.m.week)); const coreMods = mods.filter(m => !m.bonus);
+    let streak = 0, best = 0; coreMods.slice().sort((a, b) => a.week - b.week).forEach(m => { if (weeksDone.has(m.week)) { streak++; best = Math.max(best, streak); } else streak = 0; });
+    const chk = id => rows.some(r => (r.d.final.rubric?.checks || []).some(c => c.id === id && c.pct >= 90));
+    const count = (f) => rows.filter(f).length;
+    const B = [];
+    const add = (id, name, icon, desc, earned, tier) => B.push({ id, name, icon, desc, earned: !!earned, tier: tier || 1 });
+    add('first', 'First Words', '🌟', 'Finish your first weekly piece.', rows.length >= 1);
+    add('streak3', 'Three in a Row', '🔥', 'Finish 3 weeks in a row.', best >= 3);
+    add('streak8', 'Unstoppable', '⚡', 'Finish 8 weeks in a row.', best >= 8, 2);
+    add('score80', 'Rising Star', '⭐', 'Score 80 or more on a weekly piece.', scores.some(x => x >= 80));
+    add('score90', 'Sharp Pen', '🏅', 'Score 90 or more on a weekly piece.', scores.some(x => x >= 90), 2);
+    add('hat', 'Hat Trick', '🎩', 'Score 80 or more three times.', scores.filter(x => x >= 80).length >= 3, 2);
+    add('quiz', 'Quiz Whiz', '🧠', 'Get a perfect quiz in 5 different weeks.', count(r => quizScore(r.m, r.d.quiz) === 1) >= 5);
+    add('words', 'Word Collector', '📚', 'Use all 6 vocabulary words well in 3 different weeks.', count(r => vocabScore(r.m, r.d.vocab) === 1) >= 3);
+    add('words2', 'Walking Dictionary', '📕', 'Use all 6 vocabulary words well in 10 different weeks.', count(r => vocabScore(r.m, r.d.vocab) === 1) >= 10, 2);
+    add('sense', 'Five Senses', '👃', 'Score 90% or more for sensory detail in a piece.', chk('sensory'));
+    add('show', 'Show, Don’t Tell', '🎬', 'Score 90% or more for showing instead of telling.', chk('telling'));
+    add('verbs', 'Verb Power', '💪', 'Score 90% or more for strong verbs.', chk('strongverbs'));
+    add('talk', 'Dialogue Ace', '💬', 'Score 90% or more for dialogue.', chk('dialogue'));
+    add('hook', 'Hook Master', '🪝', 'Score 90% or more for a strong opening.', chk('hook'));
+    add('revise', 'Reviser', '♻️', 'Revise and resubmit a piece.', rows.some(r => (r.d.final.attempts || 0) >= 2));
+    add('own', 'Own Words', '✍️', 'Have 5 pieces marked Clear (typed by you).', count(r => r.d.final.integrity?.level === 'Clear') >= 5);
+    add('pick', 'Tutor’s Pick', '🏆', 'Your tutor gives a piece 90 or more.', rows.some(r => reviews[r.m.week] && reviews[r.m.week].score >= 90), 2);
+    add('free1', 'Free Spirit', '🦋', 'Finish a free-write piece.', free.length >= 1);
+    add('free5', 'Storyteller at Heart', '🔖', 'Finish 5 free-write pieces.', free.length >= 5, 2);
+    add('long', 'Marathon Writer', '📜', 'Write a free piece of 400 words or more.', free.some(x => (x.words || 0) >= 400), 2);
+    add('bonus', 'Explorer', '🧭', 'Finish a bonus lesson.', rows.some(r => r.m.bonus));
+    Object.entries(UNIT_BADGES).forEach(([u, [n, ic]]) => { const ms = coreMods.filter(m => String(m.unit) === u); add('unit' + u, n, ic, 'Finish every week in Unit ' + u + '.', ms.length > 0 && ms.every(m => weeksDone.has(m.week)), 2); });
+    add('all', 'Course Complete', '🎓', 'Finish all 32 weeks.', coreMods.length > 0 && coreMods.every(m => weeksDone.has(m.week)), 3);
+    return B;
+  }
   // progress: {modId: doc}, reviews: {modId: {score}}, mods: MODULES, currentWeek (tutor setting)
   function standing(mods, progress, reviews, free, currentWeek, totalWeeks) {
     const core = mods.filter(m => !m.bonus); let done = 0, sum = 0, xp = 0; const skill = {}; let flagged = 0;
@@ -46,6 +83,6 @@
     const sk = Object.values(skill).map(s => ({ label: s.label, pct: Math.round(s.t / s.n) })).sort((a, b) => b.pct - a.pct);
     return { done, expected, avg, status, xp, level: level(xp), strengths: sk.slice(0, 3), focus: sk.filter(s => s.pct < 70).slice(-3).reverse(), flagged, freePts, total: core.length };
   }
-  const api = { vocabScore, quizScore, stepsScore, moduleTotal, effective, standing, level };
+  const api = { badges, LEVELS, vocabScore, quizScore, stepsScore, moduleTotal, effective, standing, level };
   if (typeof module !== 'undefined') module.exports = api; else window.Scoring = api;
 })();
